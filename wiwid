@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Balap Karung Flora Fauna Indonesia</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f7f7;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+        .game-board {
+            width: 100%;
+            max-width: 800px;
+            background-color: #fff;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.1);
+        }
+        .track-cell {
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px dashed #ccc;
+            background-color: #f0fdf4; /* Pale green for track */
+            position: relative;
+        }
+        .finish-line {
+            background-color: #ef4444; /* Red */
+            color: white;
+            font-weight: bold;
+        }
+        .start-line {
+            background-color: #22c55e; /* Green */
+            color: white;
+            font-weight: bold;
+        }
+        .player-sack {
+            position: absolute;
+            font-size: 1.5rem;
+            line-height: 1;
+            transition: transform 0.3s ease-in-out;
+            cursor: pointer;
+            z-index: 10;
+            padding: 2px 6px;
+            border-radius: 4px;
+            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        }
+        .p1-sack {
+            background-color: #3b82f6; /* Blue */
+            color: white;
+            left: 5px;
+        }
+        .p2-sack {
+            background-color: #f97316; /* Orange */
+            color: white;
+            right: 5px;
+        }
+        /* Mobile adjustments */
+        @media (max-width: 640px) {
+            .track-cell {
+                height: 30px;
+            }
+            .player-sack {
+                font-size: 1rem;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div id="app" class="game-board p-4 md:p-8 rounded-xl m-4">
+    <h1 class="text-3xl font-bold text-center text-green-700 mb-4">
+        Balap Karung Cerdas: Flora & Fauna Indonesia
+    </h1>
+
+    <!-- Status & Player Info -->
+    <div id="status-info" class="mb-4 text-center text-sm space-y-1">
+        <p class="text-gray-600">ID Pengguna Anda: <span id="user-id-display" class="font-mono text-xs p-1 bg-gray-100 rounded">Memuat...</span></p>
+        <div id="game-controls" class="space-x-4">
+            <!-- Controls will be populated here -->
+        </div>
+    </div>
+
+    <!-- Game Track/Board -->
+    <div id="game-track" class="grid grid-cols-9 gap-1 mb-6 border-2 border-green-800 p-2 rounded-lg bg-green-50 shadow-inner">
+        <!-- Track cells will be generated here -->
+    </div>
+
+    <!-- Game Content -->
+    <div id="game-content" class="bg-indigo-50 p-6 rounded-lg shadow-md">
+        <div id="game-message" class="text-center font-semibold text-lg mb-4 text-indigo-700">Menunggu Game Dimulai...</div>
+
+        <!-- Quiz Area (Hidden until game starts) -->
+        <div id="quiz-area" class="hidden">
+            <p id="question-text" class="text-xl font-bold text-center mb-4 text-gray-800">Soal akan muncul di sini.</p>
+            <div id="options-container" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- Options will be populated here -->
+            </div>
+            <p id="answer-feedback" class="text-center mt-4 font-bold"></p>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { 
+        getAuth, signInAnonymously, signInWithCustomToken, 
+        onAuthStateChanged 
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { 
+        getFirestore, doc, setDoc, updateDoc, onSnapshot, 
+        collection, query, where, addDoc, getDocs, 
+        arrayUnion, serverTimestamp, setLogLevel,
+        runTransaction
+    } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // --- GLOBAL CONFIG & CONSTANTS ---
+    setLogLevel('Debug');
+    const MAX_STEPS = 9; // Posisi 0 (Start) sampai 8 (Finish)
+    
+    // Quiz Data about Indonesian Flora and Fauna
+    const quizData = [
+        {
+            q: "Hewan endemik Indonesia yang terkenal dengan cangkang kerasnya dan hidup di Pulau Komodo adalah...",
+            a: "Komodo",
+            options: ["Komodo", "Harimau Sumatera", "Badak Jawa", "Orangutan"]
+        },
+        {
+            q: "Bunga nasional Indonesia yang dijuluki 'Bunga Bangkai Raksasa' karena ukurannya yang besar dan baunya adalah...",
+            a: "Rafflesia Arnoldii",
+            options: ["Bunga Sepatu", "Melati", "Anggrek", "Rafflesia Arnoldii"]
+        },
+        {
+            q: "Hutan hujan tropis di pulau mana yang menjadi habitat asli Orangutan?",
+            a: "Kalimantan dan Sumatera",
+            options: ["Jawa dan Bali", "Sulawesi dan Maluku", "Kalimantan dan Sumatera", "Papua dan Nusa Tenggara"]
+        },
+        {
+            q: "Burung endemik yang menjadi lambang negara Indonesia, dikenal dengan warna bulu emas dan tubuh besar, adalah...",
+            a: "Elang Jawa",
+            options: ["Burung Cendrawasih", "Kakatua Raja", "Elang Jawa", "Merak"]
+        },
+        {
+            q: "Pohon yang menghasilkan rempah-rempah yang dulu sangat dicari, banyak tumbuh di Maluku, adalah...",
+            a: "Pala dan Cengkeh",
+            options: ["Sagu dan Nipah", "Jati dan Mahoni", "Pala dan Cengkeh", "Karet dan Kelapa Sawit"]
+        },
+        {
+            q: "Hewan yang merupakan kerabat gajah, hanya ditemukan di Pulau Sumatera, dan berukuran lebih kecil dari gajah Afrika adalah...",
+            a: "Gajah Sumatera",
+            options: ["Badak Sumatera", "Kuda Nil", "Gajah Sumatera", "Anoa"]
+        },
+        {
+            q: "Jenis hutan di Indonesia yang sering tergenang air laut pasang dan didominasi oleh pohon bakau (mangrove) adalah...",
+            a: "Hutan Mangrove",
+            options: ["Hutan Musim", "Hutan Hujan Tropis", "Hutan Savana", "Hutan Mangrove"]
+        },
+        {
+            q: "Hewan mamalia laut yang dilindungi di perairan Indonesia, dikenal sebagai 'duyung', adalah...",
+            a: "Dugong",
+            options: ["Lumba-lumba", "Paus Orca", "Dugong", "Anjing Laut"]
+        },
+    ];
+
+    // Global variables for Firebase
+    let app, db, auth;
+    let userId = null;
+    let gameRef = null;
+    let currentGameState = null;
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+    const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+    const dbPath = `/artifacts/${appId}/public/data/balap-karung-games`;
+
+    // --- FIREBASE INITIALIZATION & AUTHENTICATION ---
+    try {
+        app = initializeApp(firebaseConfig);
+        db = getFirestore(app);
+        auth = getAuth(app);
+    } catch (e) {
+        console.error("Error initializing Firebase:", e);
+    }
+
+    onAuthStateChanged(auth, async (user) => {
+        if (user) {
+            userId = user.uid;
+            document.getElementById('user-id-display').textContent = userId;
+            renderGameControls();
+            
+            // Re-attach to game if one was active
+            if (currentGameState && currentGameState.gameId) {
+                listenToGame(currentGameState.gameId);
+            }
+        } else {
+            // Sign in anonymously if no token is available, or use custom token
+            try {
+                if (typeof __initial_auth_token !== 'undefined') {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (e) {
+                console.error("Error signing in:", e);
+                document.getElementById('game-message').textContent = "Error: Gagal masuk ke layanan game.";
+            }
+        }
+    });
+
+    // --- UI RENDERING FUNCTIONS ---
+
+    function renderGameControls() {
+        if (!userId) return;
+
+        const controlsDiv = document.getElementById('game-controls');
+        controlsDiv.innerHTML = '';
+        
+        if (!gameRef) {
+            controlsDiv.innerHTML = `
+                <button id="create-game-btn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition duration-150">
+                    Buat Game Baru
+                </button>
+                <button id="join-game-btn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition duration-150">
+                    Gabung Game
+                </button>
+            `;
+            document.getElementById('create-game-btn').onclick = createGame;
+            document.getElementById('join-game-btn').onclick = joinGamePrompt;
+        } else {
+            const gameId = gameRef.id;
+            const isHost = currentGameState && currentGameState.hostId === userId;
+            const isP1 = currentGameState && currentGameState.player1.userId === userId;
+            const isP2 = currentGameState && currentGameState.player2 && currentGameState.player2.userId === userId;
+
+            let statusText = '';
+            if (currentGameState.status === 'waiting') {
+                statusText = `Menunggu pemain lain. ID Game: <span class="font-bold text-red-600">${gameId}</span>.`;
+                if (isHost && !currentGameState.player2) {
+                    statusText += " Bagikan ID ini agar teman Anda bisa bergabung.";
+                }
+                if (isHost && currentGameState.player2) {
+                    controlsDiv.innerHTML += `
+                        <button id="start-game-btn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition duration-150">
+                            Mulai Game
+                        </button>
+                    `;
+                    document.getElementById('start-game-btn').onclick = startGame;
+                }
+            } else if (currentGameState.status === 'in-progress') {
+                statusText = `Game sedang berjalan. Giliran: ${currentGameState.currentTurn}.`;
+            } else if (currentGameState.status === 'finished') {
+                statusText = `Game Selesai! Pemenang: ${currentGameState.winnerId === currentGameState.player1.userId ? currentGameState.player1.name : currentGameState.player2.name}.`;
+            }
+
+            document.getElementById('game-message').innerHTML = statusText;
+
+            // Always show the leave button
+            controlsDiv.innerHTML += `
+                <button id="leave-game-btn" class="bg-gray-400 hover:bg-gray-500 text-white font-bold py-2 px-4 rounded-lg shadow-md transition duration-150">
+                    Keluar Game
+                </button>
+            `;
+            document.getElementById('leave-game-btn').onclick = leaveGame;
+        }
+    }
+
+    function renderTrack(gameState) {
+        const trackDiv = document.getElementById('game-track');
+        trackDiv.innerHTML = '';
+        const p1Pos = gameState.player1.position;
+        const p2Pos = gameState.player2 ? gameState.player2.position : -1;
+        const p1Name = gameState.player1.name;
+        const p2Name = gameState.player2 ? gameState.player2.name : "P2 (Menunggu)";
+
+        for (let i = MAX_STEPS - 1; i >= 0; i--) {
+            const isFinish = i === MAX_STEPS - 1;
+            const isStart = i === 0;
+            let cellClass = 'track-cell';
+            let cellText = `${i}`;
+            
+            if (isFinish) {
+                cellClass += ' finish-line';
+                cellText = 'FINISH';
+            } else if (isStart) {
+                cellClass += ' start-line';
+                cellText = 'START';
+            }
+
+            let content = `<div class="text-xs text-gray-500">${cellText}</div>`;
+            
+            // Add player sacks
+            if (p1Pos === i) {
+                const isWinner = gameState.status === 'finished' && gameState.winnerId === gameState.player1.userId;
+                content += `<div id="sack-p1-${i}" class="player-sack p1-sack ${isWinner ? 'animate-bounce' : ''}" style="transform: translateY(-5px);">
+                    ${p1Name}
+                </div>`;
+            }
+            if (p2Pos === i) {
+                const isWinner = gameState.status === 'finished' && gameState.winnerId === gameState.player2.userId;
+                content += `<div id="sack-p2-${i}" class="player-sack p2-sack ${isWinner ? 'animate-bounce' : ''}" style="transform: translateY(5px);">
+                    ${p2Name}
+                </div>`;
+            }
+
+            const cellDiv = document.createElement('div');
+            cellDiv.className = cellClass + (isFinish ? '' : ' border-r');
+            cellDiv.dataset.pos = i;
+            cellDiv.innerHTML = content;
+            trackDiv.appendChild(cellDiv);
+        }
+    }
+    
+    function renderQuiz(gameState) {
+        const quizArea = document.getElementById('quiz-area');
+        const questionText = document.getElementById('question-text');
+        const optionsContainer = document.getElementById('options-container');
+        const feedback = document.getElementById('answer-feedback');
+        
+        if (gameState.status !== 'in-progress' || gameState.currentQuestionIndex >= quizData.length) {
+            quizArea.classList.add('hidden');
+            return;
+        }
+
+        quizArea.classList.remove('hidden');
+        feedback.textContent = '';
+        optionsContainer.innerHTML = '';
+
+        const currentQ = quizData[gameState.currentQuestionIndex];
+        questionText.textContent = `Soal ke-${gameState.currentQuestionIndex + 1}: ${currentQ.q}`;
+
+        // Check if question has been answered by anyone
+        const isAnswered = gameState.lastAnswerTime !== 0;
+
+        currentQ.options.forEach(option => {
+            const button = document.createElement('button');
+            button.textContent = option;
+            button.className = `
+                w-full py-3 px-4 rounded-lg font-semibold text-white transition duration-150 
+                ${isAnswered ? 'bg-gray-400 cursor-not-allowed' : 'bg-blue-500 hover:bg-blue-600 shadow-md'}
+            `;
+            button.disabled = isAnswered;
+            
+            if (!isAnswered) {
+                button.onclick = () => submitAnswer(option);
+            }
+            optionsContainer.appendChild(button);
+        });
+
+        // Show feedback from the last move
+        if (gameState.lastMove) {
+            const lastPlayerName = gameState.currentAnswererId === gameState.player1.userId ? gameState.player1.name : 
+                                   (gameState.player2 && gameState.currentAnswererId === gameState.player2.userId ? gameState.player2.name : 'Pemain Lain');
+
+            if (gameState.lastMove === 'correct') {
+                feedback.innerHTML = `<span class="text-green-600">${lastPlayerName}</span> menjawab <span class="text-green-600 font-extrabold">BENAR</span> dan maju 1 langkah!`;
+            } else if (gameState.lastMove === 'incorrect') {
+                feedback.innerHTML = `<span class="text-red-600">${lastPlayerName}</span> menjawab <span class="text-red-600 font-extrabold">SALAH</span> dan mundur 1 langkah!`;
+            }
+        }
+    }
+
+
+    // --- FIREBASE GAME LOGIC ---
+
+    async function createGame() {
+        if (!userId) {
+            console.error("User not authenticated.");
+            return;
+        }
+        
+        try {
+            const newGameData = {
+                appId: appId,
+                status: 'waiting',
+                hostId: userId,
+                player1: { 
+                    userId: userId, 
+                    position: 0, 
+                    name: `P1-${userId.substring(0, 4)}`, 
+                    score: 0 
+                },
+                player2: null,
+                currentQuestionIndex: 0,
+                lastAnswerTime: 0, // 0 means no one has answered this question yet
+                currentAnswererId: null,
+                lastMove: null,
+                winnerId: null,
+                createdAt: serverTimestamp()
+            };
+
+            const docRef = await addDoc(collection(db, dbPath), newGameData);
+            console.log("Game created with ID: ", docRef.id);
+            listenToGame(docRef.id);
+        } catch (e) {
+            console.error("Error creating game:", e);
+        }
+    }
+
+    async function joinGamePrompt() {
+        const gameId = prompt("Masukkan ID Game untuk bergabung:");
+        if (gameId) {
+            joinGame(gameId);
+        }
+    }
+
+    async function joinGame(gameId) {
+        if (!userId) return;
+        
+        try {
+            const gameDocRef = doc(db, dbPath, gameId);
+
+            await runTransaction(db, async (transaction) => {
+                const gameDoc = await transaction.get(gameDocRef);
+
+                if (!gameDoc.exists()) {
+                    throw "Game tidak ditemukan!";
+                }
+
+                const gameData = gameDoc.data();
+
+                if (gameData.status !== 'waiting') {
+                    throw "Game sudah dimulai atau selesai.";
+                }
+
+                if (gameData.player1.userId === userId) {
+                    console.log("Anda sudah menjadi Player 1 di game ini.");
+                } else if (!gameData.player2) {
+                    // Assign as Player 2
+                    transaction.update(gameDocRef, {
+                        player2: {
+                            userId: userId,
+                            position: 0,
+                            name: `P2-${userId.substring(0, 4)}`,
+                            score: 0
+                        }
+                    });
+                } else if (gameData.player2.userId !== userId) {
+                    throw "Game sudah penuh (2 pemain).";
+                }
+            });
+            listenToGame(gameId);
+            console.log(`Successfully joined game ${gameId}`);
+
+        } catch (e) {
+            console.error("Error joining game:", e);
+            alert(`Gagal bergabung: ${typeof e === 'string' ? e : e.message}`);
+        }
+    }
+
+    function listenToGame(gameId) {
+        if (!userId) return;
+        
+        gameRef = doc(db, dbPath, gameId);
+        
+        // Cleanup old listener if necessary
+        if (typeof window.unsubscribeGameListener === 'function') {
+            window.unsubscribeGameListener();
+        }
+
+        window.unsubscribeGameListener = onSnapshot(gameRef, (docSnap) => {
+            if (docSnap.exists()) {
+                const data = docSnap.data();
+                currentGameState = data;
+                
+                // Only render if the current user is P1 or P2
+                if (data.player1.userId === userId || (data.player2 && data.player2.userId === userId)) {
+                    renderGameControls();
+                    renderTrack(data);
+                    renderQuiz(data);
+                } else {
+                    // User is unauthorized to view this game state (e.g., joined a full game before this listener started)
+                    leaveGame(false); // Clean up locally
+                }
+
+            } else {
+                console.log("Game ended or deleted.");
+                leaveGame(false);
+            }
+        }, (error) => {
+            console.error("Firestore error:", error);
+            leaveGame(false);
+        });
+    }
+
+    async function startGame() {
+        if (!gameRef || currentGameState.hostId !== userId || currentGameState.player2 === null) return;
+        
+        try {
+            await updateDoc(gameRef, {
+                status: 'in-progress',
+                currentQuestionIndex: 0,
+                lastAnswerTime: 0,
+                lastMove: null
+            });
+        } catch (e) {
+            console.error("Error starting game:", e);
+        }
+    }
+    
+    async function submitAnswer(selectedOption) {
+        if (!gameRef || currentGameState.status !== 'in-progress') return;
+
+        const isP1 = currentGameState.player1.userId === userId;
+        const isP2 = currentGameState.player2 && currentGameState.player2.userId === userId;
+
+        if (!isP1 && !isP2) {
+            alert("Anda bukan pemain di game ini.");
+            return;
+        }
+
+        const currentQ = quizData[currentGameState.currentQuestionIndex];
+        const isCorrect = selectedOption === currentQ.a;
+        const playerName = isP1 ? currentGameState.player1.name : currentGameState.player2.name;
+
+        try {
+            await runTransaction(db, async (transaction) => {
+                const gameDoc = await transaction.get(gameRef);
+                const data = gameDoc.data();
+
+                // 1. Check if the question has already been answered (Crucial for "answered first" rule)
+                if (data.lastAnswerTime !== 0) {
+                    throw new Error(`Terlambat! ${data.currentAnswererId === data.player1.userId ? data.player1.name : data.player2.name} sudah menjawab duluan.`);
+                }
+
+                // 2. Calculate new position
+                let newP1Pos = data.player1.position;
+                let newP2Pos = data.player2 ? data.player2.position : 0;
+                let newScore = isP1 ? data.player1.score : data.player2.score;
+
+                if (isP1) {
+                    newP1Pos = Math.min(MAX_STEPS - 1, Math.max(0, newP1Pos + (isCorrect ? 1 : -1)));
+                } else {
+                    newP2Pos = Math.min(MAX_STEPS - 1, Math.max(0, newP2Pos + (isCorrect ? 1 : -1)));
+                }
+                newScore += isCorrect ? 1 : 0;
+
+                // 3. Check for win condition
+                let winnerId = null;
+                if (newP1Pos === MAX_STEPS - 1) {
+                    winnerId = data.player1.userId;
+                } else if (newP2Pos === MAX_STEPS - 1) {
+                    winnerId = data.player2.userId;
+                }
+                
+                // 4. Update the document within the transaction
+                const updates = {
+                    currentQuestionIndex: data.currentQuestionIndex + 1,
+                    lastAnswerTime: Date.now(),
+                    currentAnswererId: userId,
+                    lastMove: isCorrect ? 'correct' : 'incorrect',
+                    winnerId: winnerId,
+                    status: winnerId ? 'finished' : 'in-progress',
+                    player1: { ...data.player1, position: newP1Pos, score: isP1 ? newScore : data.player1.score },
+                };
+
+                if (data.player2) {
+                    updates.player2 = { ...data.player2, position: newP2Pos, score: isP2 ? newScore : data.player2.score };
+                }
+
+                transaction.update(gameRef, updates);
+
+                // Now, after a 2 second delay, clear the lastAnswerTime to prepare for the next question
+                setTimeout(async () => {
+                    if (winnerId) return; // Don't clear if game finished
+
+                    // Use a separate non-transactional update to clear the lock after a delay
+                    try {
+                        await updateDoc(gameRef, {
+                            lastAnswerTime: 0,
+                            lastMove: null, // Clear move feedback after 2s
+                            currentAnswererId: null
+                        });
+                    } catch (e) {
+                        console.error("Error clearing answer lock:", e);
+                    }
+                }, 2000); // 2 seconds delay to show feedback
+            });
+
+        } catch (e) {
+            console.error("Error submitting answer:", e);
+            if (e.message && e.message.includes('Terlambat')) {
+                // Display the "Terlambat" message from the throw
+                document.getElementById('answer-feedback').innerHTML = `<span class="text-red-500 font-bold">${e.message}</span>`;
+            } else {
+                document.getElementById('answer-feedback').innerHTML = `<span class="text-red-500 font-bold">Gagal memproses jawaban. Coba lagi.</span>`;
+            }
+        }
+    }
+
+    async function leaveGame(clearDbRef = true) {
+        if (typeof window.unsubscribeGameListener === 'function') {
+            window.unsubscribeGameListener();
+        }
+        
+        // Optional: Remove player from the game document if needed, but for simplicity, just stop listening.
+        
+        gameRef = null;
+        currentGameState = null;
+        document.getElementById('game-track').innerHTML = '';
+        document.getElementById('quiz-area').classList.add('hidden');
+        document.getElementById('game-message').textContent = "Menunggu Game Dimulai...";
+        renderGameControls();
+    }
+    
+    // Initial Track Render (Empty)
+    const initialState = {
+        player1: { userId: 'p1', position: 0, name: 'P1' },
+        player2: { userId: 'p2', position: 0, name: 'P2' },
+        status: 'waiting',
+        winnerId: null,
+        lastMove: null
+    };
+    renderTrack(initialState);
+
+
+</script>
+</body>
+</html>
